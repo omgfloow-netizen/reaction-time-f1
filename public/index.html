@@ -22,6 +22,14 @@ h2{font-size:15px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 16px}
 <p class="hint">Sin cuentas ni registro. Comparte el código con tus amigos. Máximo 12 pilotos por sala.</p>
 <div id="homeMsg" class="toast"></div>
 </section>
+<section id="global" class="panel">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <h2>WORLD REACTION LEADERBOARD</h2>
+    <button id="refreshBoard">REFRESH</button>
+  </div>
+  <table class="table"><thead><tr><th>POS</th><th>PILOT</th><th>BEST TIME</th></tr></thead><tbody id="globalRows"><tr><td colspan="3" class="muted">Cargando clasificación...</td></tr></tbody></table>
+  <p class="hint" id="boardMsg">Mejores tiempos registrados en las carreras.</p>
+</section>
 <section id="lobby" class="panel hidden">
 <div class="muted">ROOM CODE</div><div class="code" id="codeDisplay">-----</div><p class="hint">Comparte este código para que entren tus amigos.</p>
 <h2>Starting grid</h2><div class="players" id="players"></div>
@@ -43,7 +51,7 @@ h2{font-size:15px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 16px}
 const socket=io();
 const $=id=>document.getElementById(id);
 let room=null,isHost=false,hasReacted=false,lightCount=0,rounds=5,roundScores={};
-function show(id){["home","lobby","race","results","finished"].forEach(x=>$(x).classList.toggle("hidden",x!==id))}
+function show(id){["home","lobby","race","results","finished"].forEach(x=>$(x).classList.toggle("hidden",x!==id));$("global").classList.toggle("hidden",id!=="home")}
 function msg(id,text){$(id).textContent=text||""}
 function name(){return $("name").value.trim()||"Driver"}
 function call(event,data){return new Promise(resolve=>socket.emit(event,data,resolve))}
@@ -62,7 +70,7 @@ function resetLights(){lightCount=0;document.querySelectorAll(".light").forEach(
 $("tap").onclick=async()=>{if(hasReacted)return;hasReacted=true;$("tap").disabled=true;const r=await call("race:reaction",{});if(r?.falseStart){$("reaction").textContent="FALSE START";msg("raceMsg","¡Te adelantaste! Quedas fuera de esta ronda.")}else if(r?.time!==undefined){$("reaction").textContent=r.time+" ms";$("status").textContent="REACTION RECORDED"}};
 $("race").addEventListener("click",e=>{if(e.target.id!=="tap"&&$("tap").disabled===false&&room?.status==="racing")$("tap").click()});
 socket.on("room:update",r=>{if(!room||r.code===room.code){renderRoom(r);if(r.status==="results")showResults(r);if(r.status==="lobby")show("lobby");if(r.status==="finished")showFinished(r)}});
-socket.on("race:lights",d=>{show("race");hasReacted=false;$("tap").disabled=true;$("reaction").textContent="—";msg("raceMsg","");$("status").textContent=d.count===0?"GET READY": "LIGHTS OUT SOON";document.querySelectorAll(".light").forEach((x,i)=>x.className=i<d.count?"light on":"light")});
+socket.on("race:lights",d=>{show("race");hasReacted=false;$("tap").disabled=false;$("reaction").textContent="—";msg("raceMsg","");$("status").textContent=d.count===0?"GET READY": "LIGHTS OUT SOON";document.querySelectorAll(".light").forEach((x,i)=>x.className=i<d.count?"light on":"light")});
 socket.on("race:go",()=>{document.querySelectorAll(".light").forEach(x=>x.className="light go");$("status").textContent="GO! GO! GO!";$("tap").disabled=false;$("reaction").textContent="—"});
 socket.on("race:falseStart",d=>{if(d.playerId===socket.id){$("reaction").textContent="FALSE START";$("tap").disabled=true;hasReacted=true;msg("raceMsg","Salida anticipada.")}});
 socket.on("race:result",d=>{if(d.playerId===socket.id){$("reaction").textContent=d.time+" ms";$("tap").disabled=true}});
@@ -85,10 +93,41 @@ function showResults(r){
  const pts=document.createElement("p");pts.className="hint";
  pts.textContent="Puntos acumulados: "+[...r.players].sort((a,b)=>(b.points||0)-(a.points||0)).map(p=>p.name+" "+(p.points||0)).join(" · ");
  $("resultRows").parentElement.after(pts);
- $("next").textContent=r.round>=r.totalRounds?"FINISH CHAMPIONSHIP":"NEXT ROUND";$("next").disabled=!isHost;
+ $("next").textContent=r.round>=r.totalRounds?"FINISH CHAMPIONSHIP":"NEXT ROUND";$("next").disabled=!isHost||!!r.saving;$("resultHint").textContent=r.saving?"Guardando resultados...":"Los tiempos se ordenan automáticamente. Las salidas falsas quedan descalificadas en esa ronda.";
 }
 $("next").onclick=async()=>{const r=await call("race:next",{});if(!r?.ok)return;if(r.finished){show("finished");return}show("lobby")};
-socket.on("race:champion",()=>{if(room)showFinished(room)});
+socket.on("race:champion",()=>{if(room)showFinished(room);loadLeaderboard()});
+
+async function loadLeaderboard(){
+  const body=$("globalRows");
+  body.innerHTML="";
+  try{
+    const response=await fetch("/api/leaderboard");
+    const data=await response.json();
+    if(!data.ok) throw new Error(data.error||"No disponible");
+    if(!data.rows.length){
+      const tr=document.createElement("tr"),td=document.createElement("td");
+      td.colSpan=3;td.className="muted";td.textContent="Todavía no hay tiempos registrados.";
+      tr.append(td);body.append(tr);return;
+    }
+    data.rows.forEach((p,i)=>{
+      const tr=document.createElement("tr");
+      [i+1,p.pilot_name,p.reaction_ms+" ms"].forEach((v,j)=>{
+        const td=document.createElement("td");td.textContent=v;
+        if(i===0)td.className="winner";tr.append(td);
+      });
+      body.append(tr);
+    });
+    msg("boardMsg","Mejores tiempos registrados. Solo se muestra el mejor tiempo de cada apodo.");
+  }catch(error){
+    const tr=document.createElement("tr"),td=document.createElement("td");
+    td.colSpan=3;td.className="muted";td.textContent="Clasificación no disponible todavía.";
+    tr.append(td);body.append(tr);msg("boardMsg",error.message);
+  }
+}
+$("refreshBoard").onclick=loadLeaderboard;
+loadLeaderboard();
+
 $("backHome").onclick=()=>location.reload();
 </script>
 </body></html>
